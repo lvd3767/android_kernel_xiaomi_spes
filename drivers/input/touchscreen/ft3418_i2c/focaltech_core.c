@@ -1984,6 +1984,7 @@ static int fts_ts_suspend(struct device *dev)
 		FTS_INFO("fw upgrade in process, can't suspend");
 		return 0;
 	}
+	WRITE_ONCE(ts_data->gesture_suspended, false);
 	mutex_unlock(&ts_data->bus_lock);
 
 	FTS_DEBUG("Enter tp suspend");
@@ -1996,7 +1997,8 @@ static int fts_ts_suspend(struct device *dev)
 #endif
 
 	if (ts_data->gesture_mode || ts_data->aod_changed) {
-		if (!IS_ERR_OR_NULL(ts_data->vcc_i2c)) {
+		if (!IS_ERR_OR_NULL(ts_data->vcc_i2c) &&
+		    !regulator_is_enabled(ts_data->vcc_i2c)) {
 			ret = regulator_enable(ts_data->vcc_i2c);
 			if (ret)
 				FTS_ERROR("enable vcc_i2c regulator failed, ret=%d", ret);
@@ -2004,13 +2006,15 @@ static int fts_ts_suspend(struct device *dev)
 
 		ret = fts_gesture_suspend(ts_data);
 		if (ret < 0) {
-			FTS_ERROR("gesture suspend failed: %d; aborting ts suspend", ret);
+			FTS_ERROR("gesture suspend failed: %d; falling back to power off",
+				  ret);
+		} else {
+			WRITE_ONCE(ts_data->gesture_suspended, true);
 			fts_irq_enable();
-			return 0;
 		}
+	}
 
-		fts_irq_enable();
-	} else {
+	if (!READ_ONCE(ts_data->gesture_suspended)) {
 		FTS_DEBUG("make TP enter into sleep mode");
 		ret = fts_write_reg(FTS_REG_POWER_MODE, FTS_REG_POWER_MODE_SLEEP);
 		if (ret < 0)
@@ -2036,6 +2040,7 @@ static int fts_ts_resume(struct device *dev)
 {
 	struct fts_ts_data *ts_data = dev_get_drvdata(dev);
 	int ret;
+	bool was_gesture_suspended;
 
 	if (!ts_data) {
 		FTS_ERROR("ts_data is null");
@@ -2048,6 +2053,7 @@ static int fts_ts_resume(struct device *dev)
 		FTS_INFO("Already in awake state");
 		return 0;
 	}
+	was_gesture_suspended = READ_ONCE(ts_data->gesture_suspended);
 	mutex_unlock(&ts_data->bus_lock);
 
 	FTS_DEBUG("Enter tp resume");
@@ -2068,13 +2074,14 @@ static int fts_ts_resume(struct device *dev)
 	fts_esdcheck_resume();
 #endif
 
-	if (ts_data->gesture_mode || ts_data->aod_changed) {
+	if (was_gesture_suspended) {
 		ret = fts_gesture_resume(ts_data);
 		if (ret < 0)
 			FTS_ERROR("gesture resume failed: %d", ret);
 	}
 
 	mutex_lock(&ts_data->bus_lock);
+	WRITE_ONCE(ts_data->gesture_suspended, false);
 	WRITE_ONCE(ts_data->suspended, false);
 	mutex_unlock(&ts_data->bus_lock);
 
