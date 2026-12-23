@@ -461,13 +461,14 @@ int fts_gesture_readdata(struct fts_ts_data *ts_data, u8 *data)
  * fts_gesture_recovery - Re-arm gesture mode after an unexpected IC reset.
  *
  * Called from fts_tp_state_recovery().  Only acts while the device is
- * suspended with gesture_mode active.
+ * suspended in gesture mode.
  */
 void fts_gesture_recovery(struct fts_ts_data *ts_data)
 {
 	int ret;
 
 	if (!READ_ONCE(ts_data->suspended) ||
+	    !READ_ONCE(ts_data->gesture_suspended) ||
 	    (!ts_data->gesture_mode && !ts_data->aod_changed))
 		return;
 
@@ -498,11 +499,14 @@ int fts_gesture_suspend(struct fts_ts_data *ts_data)
 	int i;
 	int ret;
 	u8 state = 0;
+	bool wake_enabled = false;
 
 	FTS_FUNC_ENTER();
 
 	if (enable_irq_wake(ts_data->irq))
 		FTS_DEBUG("enable_irq_wake(irq:%d) fail", ts_data->irq);
+	else
+		wake_enabled = true;
 
 	for (i = 0; i < GESTURE_RETRY_COUNT; i++) {
 		ret = fts_gesture_write_mask();
@@ -541,6 +545,10 @@ int fts_gesture_suspend(struct fts_ts_data *ts_data)
 	ret = 0;
 
 out:
+	if (ret < 0 && wake_enabled) {
+		if (disable_irq_wake(ts_data->irq))
+			FTS_DEBUG("disable_irq_wake(irq:%d) fail", ts_data->irq);
+	}
 	FTS_FUNC_EXIT();
 	return ret;
 }
@@ -589,13 +597,12 @@ int fts_gesture_resume(struct fts_ts_data *ts_data)
 		goto out;
 	}
 
-	if (disable_irq_wake(ts_data->irq))
-		FTS_DEBUG("disable_irq_wake(irq:%d) fail", ts_data->irq);
-
 	FTS_INFO("gesture resume: successfully");
 	ret = 0;
 
 out:
+	if (disable_irq_wake(ts_data->irq))
+		FTS_DEBUG("disable_irq_wake(irq:%d) fail", ts_data->irq);
 	FTS_FUNC_EXIT();
 	return ret;
 }

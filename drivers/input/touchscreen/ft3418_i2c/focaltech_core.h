@@ -195,6 +195,7 @@ struct fts_ts_data {
 	bool pm_suspend;
 #endif
 	bool suspended;
+	bool gesture_suspended;	/* suspended in gesture wakeup mode */
 	bool fw_loading;
 	bool irq_disabled;
 	bool power_disabled;
